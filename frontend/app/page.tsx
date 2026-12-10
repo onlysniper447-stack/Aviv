@@ -3,7 +3,7 @@ import { SiteHeader, SiteFooter } from "@/components/SiteChrome";
 
 /**
  * Homepage: hero + prominent "Enter" + how-it-works.
- * Server component — no client JS needed for the landing page itself.
+ * Server component: no client JS needed for the landing page itself.
  */
 export default function Home() {
   return (
@@ -13,10 +13,10 @@ export default function Home() {
         {/* ---------------- hero ---------------- */}
         <section className="hero wrap">
           <p className="kicker">
-            <span aria-hidden="true">❋</span> QDay Aevum Testnet · tUSD8
+            <span aria-hidden="true">❋</span> Live on QDay Aevum Testnet · tUSD8
           </p>
           <h1>
-            Your AI agent can invest for you — <em>without your keys</em>.
+            Your AI agent can invest for you, <em>without your keys</em>.
           </h1>
           <p className="sub">
             Aviv lets an AI agent move your tUSD8 into a private-credit fund on
@@ -33,25 +33,24 @@ export default function Home() {
             </a>
           </div>
           <p className="small muted mt">
-            Everything runs on real contracts on Aevum testnet. This is a
-            hackathon demo — the accreditation proof uses a documented mock
-            verifier (see README for the Circom/Noir migration path).
+            Real contracts on Aevum testnet. The accreditation proof uses a
+            documented mock verifier; the README covers the Circom/Noir path.
           </p>
         </section>
 
         {/* ---------------- how it works ---------------- */}
         <section className="how" id="how">
           <div className="wrap">
-            <h2>Three steps. That&apos;s the whole flow.</h2>
+            <h2>Three steps, plus a kill switch.</h2>
             <div className="step-grid">
               <article className="step-card">
                 <div className="num" aria-hidden="true">1</div>
                 <h3>Prove you&apos;re accredited</h3>
                 <p>
                   Generate a zero-knowledge proof that says &ldquo;I qualify as
-                  an accredited investor&rdquo; — and nothing else. The chain
+                  an accredited investor&rdquo; and nothing else. The chain
                   learns you&apos;re eligible, never <em>why</em>. No documents
-                  are uploaded, stored, or hashed-in.
+                  are uploaded or stored.
                 </p>
                 <span className="tag">zero-knowledge proof</span>
               </article>
@@ -61,8 +60,8 @@ export default function Home() {
                 <h3>Grant your agent a session</h3>
                 <p>
                   Pick the agent, a spending cap, and an expiry. The agent gets
-                  a session — not your private keys. Its own wallet can only do
-                  one thing: pay into the fund, up to the cap, before it expires.
+                  a session, not your private keys. Its wallet can do one thing:
+                  pay into the fund, up to the cap, before the session expires.
                 </p>
                 <span className="tag">max amount + expiry</span>
               </article>
@@ -72,18 +71,18 @@ export default function Home() {
                 <h3>The agent pays the fund</h3>
                 <p>
                   When the agent calls <code>pay()</code>, the contract checks
-                  <em> both</em> gates on-chain: your accreditation and the
-                  session&apos;s limits. Only then does tUSD8 move — straight
-                  from your wallet to the fund, never through the agent.
+                  your accreditation and the session&apos;s limits on-chain.
+                  Only then does tUSD8 move, straight from your wallet to the
+                  fund, never through the agent.
                 </p>
                 <span className="tag">on-chain checks · agent gets nothing</span>
               </article>
             </div>
 
             <p className="small muted mt">
-              Changed your mind? <strong>Revoke the session instantly</strong> —
-              it takes effect the moment the transaction is mined. Any agent
-              payment after that simply fails.
+              Changed your mind? <strong>Revoke the session</strong> and it
+              takes effect as soon as the transaction is mined. Any agent
+              payment after that fails.
             </p>
           </div>
         </section>
@@ -94,10 +93,10 @@ export default function Home() {
             <div className="panel">
               <h2>The agent never holds your keys</h2>
               <p>
-                Aviv sessions work like a spending limit on a card: the agent
-                has its own address and can act <em>within</em> your rules — but
-                it can&apos;t sign as you, can&apos;t redirect funds, and can&apos;t
-                extend its own permissions. The fund address is immutable in the
+                A session works like a spending limit on a card. The agent has
+                its own address and acts <em>within</em> your rules: it
+                can&apos;t sign as you, can&apos;t redirect funds, and can&apos;t
+                extend its own permissions. The fund address is fixed in the
                 contract.
               </p>
             </div>
@@ -105,9 +104,8 @@ export default function Home() {
               <h2>The fund never sees your documents</h2>
               <p>
                 Accreditation arrives as a proof, not paperwork. The contract
-                stores one boolean per user; the fund gets paid and knows nothing
-                about your income, your ID, or your address. That&apos;s the
-                point of zero-knowledge.
+                stores one boolean per wallet. The fund gets paid and learns
+                nothing about your income or your ID.
               </p>
             </div>
           </div>

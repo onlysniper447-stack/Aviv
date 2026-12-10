@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { decodeEventLog, type Abi } from "viem";
 import { useWallet } from "@/lib/wallet";
 import { withClients, type AvivClient, type SessionView } from "@/lib/client";
@@ -14,7 +14,9 @@ import { SiteHeader, SiteFooter } from "@/components/SiteChrome";
  * 1. connect wallet + switch to Aevum
  * 2. prove accreditation (mock proof in-browser, verified by the on-chain stub)
  * 3. approve tUSD8 + grant the agent a capped session
- * 4. simulate the agent paying within the cap (or run agent/pay.ts for a real call)
+ * 4. the agent pays: agent/pay.ts signs with the agent's key; the dashboard
+ *    polls the session and records the payment. If the connected wallet is
+ *    the agent account itself, the button sends the same pay() call.
  * 5. revoke instantly; watch receipts stream in.
  */
 
@@ -41,6 +43,11 @@ const PRESETS = [
   { label: "$1,000", usd: "1000" },
 ];
 
+const SESSION_KEY = "aviv:sessionId";
+
+const sameAddr = (a?: string | null, b?: string | null) =>
+  !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
 export default function AppPage() {
   const { status, provider, connect, ensureAevum, error: walletError, refresh } = useWallet();
   const [client, setClient] = useState<AvivClient | null>(null);
@@ -63,8 +70,34 @@ export default function AppPage() {
   const [msgs, setMsgs] = useState<AgentMsg[]>([]);
   const [actErr, setActErr] = useState<string | null>(null);
 
+  // Last observed `spent` for the current session, used to detect payments
+  // made by the agent script outside this tab.
+  const lastSpent = useRef<bigint | null>(null);
+  const selfPaying = useRef(false);
+
   const connected = status.state === "connected";
   const addr = connected ? status.address : null;
+  const isAgent = !!session && sameAddr(session.agent, addr);
+  const isOwner = !!session && sameAddr(session.owner, addr);
+
+  const addReceipt = useCallback((r: Omit<Receipt, "id" | "when">) => {
+    setReceipts((prev) => [{ ...r, id: crypto.randomUUID(), when: Date.now() }, ...prev]);
+  }, []);
+
+  // ---- restore / persist the session id --------------------------------
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem(SESSION_KEY);
+      if (v && /^\d+$/.test(v)) setSessionId(BigInt(v));
+    } catch { /* storage unavailable */ }
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (sessionId === null) localStorage.removeItem(SESSION_KEY);
+      else localStorage.setItem(SESSION_KEY, sessionId.toString());
+    } catch { /* storage unavailable */ }
+  }, [sessionId]);
 
   // ---- wire client whenever provider is ready -------------------------
   useEffect(() => {
@@ -74,7 +107,7 @@ export default function AppPage() {
 
   // ---- chain check -----------------------------------------------------
   useEffect(() => {
-    setChainOk(connected && status.state === "connected" && status.chainId === 44005);
+    setChainOk(status.state === "connected" && status.chainId === 44005);
   }, [status]);
 
   // ---- data refresh ----------------------------------------------------
@@ -92,7 +125,7 @@ export default function AppPage() {
       setBalance(bal);
       setFund(fundAddr as `0x${string}`);
     } catch {
-      /* network hiccup — keep last known values */
+      /* network hiccup: keep last known values */
     }
   }, [client, addr, chainOk]);
 
@@ -102,25 +135,37 @@ export default function AppPage() {
 
   // ---- session polling (no websockets on Aevum: poll) ------------------
   useEffect(() => {
-    if (!client || sessionId === null) return;
+    if (!client || !chainOk || sessionId === null) return;
     let alive = true;
+    lastSpent.current = null;
     const tick = async () => {
       if (!alive) return;
       try {
         const s = await client.getSession(sessionId);
-        if (alive) setSession(s);
+        if (!alive) return;
+        if (!s.exists) {
+          // Stale id (e.g. from an older deployment): forget it.
+          setSession(null);
+          setSessionId(null);
+          return;
+        }
+        const prev = lastSpent.current;
+        if (prev !== null && s.spent > prev && !selfPaying.current) {
+          addReceipt({
+            title: "Agent payment",
+            detail: `${fmtUsd(s.spent - prev)} tUSD8 moved to the fund by agent ${short(s.agent)}`,
+          });
+        }
+        lastSpent.current = s.spent;
+        setSession(s);
       } catch { /* ignore */ }
     };
     void tick();
     const iv = setInterval(tick, 8000);
     return () => { alive = false; clearInterval(iv); };
-  }, [client, sessionId]);
+  }, [client, chainOk, sessionId, addReceipt]);
 
   // ---- helpers ---------------------------------------------------------
-  const addReceipt = (r: Omit<Receipt, "id" | "when">) => {
-    setReceipts((prev) => [{ ...r, id: crypto.randomUUID(), when: Date.now() }, ...prev]);
-  };
-
   const run = useCallback(
     async (label: string, action: (c: AvivClient) => Promise<{ hash: `0x${string}` }>, doneLabel: string, title: string, detail: string) => {
       if (!client) return;
@@ -140,15 +185,15 @@ export default function AppPage() {
         return undefined;
       }
     },
-    [client, refreshData],
+    [client, refreshData, addReceipt],
   );
 
   // ---- actions ---------------------------------------------------------
   const prove = () =>
-    run("Proving accreditation…", (c) => c.proveAccreditation(addr!), "Accredited ✓", "Accreditation proof accepted", "Your zero-knowledge proof verified on-chain. No documents stored.");
+    run("Proving accreditation…", (c) => c.proveAccreditation(addr!), "Accredited ✓", "Accreditation proof accepted", "Your proof verified on-chain. No documents stored.");
 
   const approve = () =>
-    run("Approving tUSD8…", (c) => c.approveTusd8(), "Allowance set ✓", "tUSD8 allowance set", "Aviv can now move tUSD8 up to the session cap — nothing more.");
+    run("Approving tUSD8…", (c) => c.approveTusd8(), "Allowance set ✓", "tUSD8 allowance set", "Aviv can now move tUSD8 up to each session's cap, and only to the fund.");
 
   const createSession = async () => {
     const hash = await run(
@@ -159,8 +204,8 @@ export default function AppPage() {
       `Cap $${capUsd} · expires in ${hours}h · agent ${short(agentAddr as `0x${string}`)}`,
     );
     if (hash && client) {
-      // Decode SessionCreated from the receipt logs — simpler and race-free
-      // vs. getLogs, and stays within Aevum's 1000-block log-window limits.
+      // Decode SessionCreated from the receipt logs: race-free vs. getLogs,
+      // and stays within Aevum's 1000-block log-window limit.
       try {
         const receipt = await client.public.waitForTransactionReceipt({ hash });
         for (const log of receipt.logs) {
@@ -174,33 +219,40 @@ export default function AppPage() {
               setSessionId((decoded.args as readonly unknown[])[0] as bigint);
               break;
             }
-          } catch { /* not our event — skip */ }
+          } catch { /* not our event: skip */ }
         }
       } catch { /* non-fatal */ }
     }
   };
 
-  const simulateAgentPay = async () => {
+  const agentPay = async () => {
     const amount = parseUsd(payUsd);
     if (amount === 0n) return setActErr("Enter an amount first.");
-    if (!session || !session.active) return setActErr("Grant a live session first.");
+    if (!session || !session.active || sessionId === null) return setActErr("Grant a live session first.");
+    if (!isAgent) return setActErr(`Switch your wallet to the agent account (${short(session.agent)}) to send pay() from here.`);
 
-    setMsgs((m) => [...m, { from: "user", text: `Agent, move $${payUsd} into the fund.` }]);
+    setMsgs((m) => [...m, { from: "user", text: `Move $${payUsd} into the fund.` }]);
+    setMsgs((m) => [...m, { from: "agent", text: `Session #${sessionId}: cap ${fmtUsd(session.maxAmount)} tUSD8, ${fmtUsd(session.remaining)} left. Sending pay().` }]);
 
-    // Simulated agent reasoning + the real on-chain call (signed by the demo
-    // agent hot wallet when configured; otherwise by the connected wallet —
-    // on-chain checks reject anyone who isn't the designated agent anyway).
-    setMsgs((m) => [...m, { from: "agent", text: `Checking session #${sessionId}… cap ${fmtUsd(session.maxAmount)} tUSD8, ${fmtUsd(session.remaining)} left.` }]);
-    await new Promise((r) => setTimeout(r, 600));
-
-    await run(
+    selfPaying.current = true;
+    const hash = await run(
       "Agent calling pay()…",
-      (c) => c.pay(sessionId!, amount),
+      (c) => c.pay(sessionId, amount),
       "Payment landed ✓",
       "Agent payment",
-      `${fmtUsd(amount)} tUSD8 → fund ${short(fund ?? "0x0000000000000000000000000000000000000000")}`,
+      `${fmtUsd(amount)} tUSD8 → fund ${short(fund)}`,
     );
-    setMsgs((m) => [...m, { from: "agent", text: `Done — ${fmtUsd(amount)} tUSD8 is in the fund. Receipt below.` }]);
+    if (client) {
+      try {
+        const s = await client.getSession(sessionId);
+        lastSpent.current = s.spent;
+        setSession(s);
+      } catch { /* poll will catch up */ }
+    }
+    selfPaying.current = false;
+    if (hash) {
+      setMsgs((m) => [...m, { from: "agent", text: `Done. ${fmtUsd(amount)} tUSD8 is in the fund.` }]);
+    }
   };
 
   const revoke = () =>
@@ -213,13 +265,18 @@ export default function AppPage() {
   // ---- derived ----------------------------------------------------------
   const busy = tx.kind === "waiting";
   const allowanceOk = allowance !== null && allowance > 0n;
+  const agentCmd =
+    sessionId !== null
+      ? `AGENT_PRIVATE_KEY=0x… \\\nAVIV_ADDRESS=${AVIV_ADDRESS} \\\nSESSION_ID=${sessionId} AMOUNT=${payUsd || "50"} \\\nnpx tsx agent/pay.ts`
+      : "";
 
   return (
     <>
       <SiteHeader
+        current="dashboard"
         walletLabel={
           connected ? (
-            <span className="status-pill ok">
+            <span className="status-pill ok live" title={addr ?? undefined}>
               <span className="dot" aria-hidden="true" />
               {short(addr)}
             </span>
@@ -247,9 +304,9 @@ export default function AppPage() {
                 )}
               </div>
               <p>
-                Your browser generates a zero-knowledge proof that you qualify —
-                without revealing income, ID, or documents. The chain stores a
-                single <code>true</code>. {accredited ? "You're all set." : "One transaction, then done."}
+                Your browser generates a proof that you qualify, without
+                revealing income, ID, or documents. The chain stores a single{" "}
+                <code>true</code>. {accredited ? "You're all set." : "One transaction."}
               </p>
               <button className="btn btn-accent" onClick={prove} disabled={busy || accredited}>
                 {accredited ? "Already proven ✓" : "Prove accreditation"}
@@ -273,7 +330,7 @@ export default function AppPage() {
                 <div className="receipt mt">
                   <div className="rhead">
                     <span className="amount">#{sessionId?.toString()}</span>
-                    <span className="small muted">{relTime(session.expiry)}</span>
+                    <span className="small muted">{session.active ? `expires ${relTime(session.expiry)}` : relTime(session.expiry)}</span>
                   </div>
                   <div className="bar"><span style={{ width: `${pct(session)}%` }} /></div>
                   <div className="small muted">
@@ -286,8 +343,8 @@ export default function AppPage() {
                 <div>
                   <div className="field">
                     <label htmlFor="agent">Agent address</label>
-                    <input id="agent" type="text" value={agentAddr} onChange={(e) => setAgentAddr(e.target.value)} />
-                    <p className="hint">The agent&apos;s own wallet. Never yours.</p>
+                    <input id="agent" type="text" value={agentAddr} onChange={(e) => setAgentAddr(e.target.value)} spellCheck={false} autoComplete="off" />
+                    <p className="hint">The agent&apos;s own wallet. Must be different from yours.</p>
                   </div>
                   <div className="field">
                     <label htmlFor="cap">Spending cap (tUSD8)</label>
@@ -320,9 +377,10 @@ export default function AppPage() {
                     Fund: <strong>{fund ? short(fund) : "…"}</strong> (immutable)
                   </p>
                   <p className="small muted">
-                    The session caps the agent&apos;s spending and expires by itself.
-                    Aviv pulls tokens only up to the cap, only to the fund — the
-                    agent holds no keys and receives nothing.
+                    The session caps what the agent can spend and expires by
+                    itself. Aviv pulls tokens only up to the cap and only to the
+                    fund. The agent never holds your keys and never receives
+                    tokens.
                   </p>
                 </div>
               </div>
@@ -331,7 +389,7 @@ export default function AppPage() {
             {/* ---- step 3: agent pays ---- */}
             <section className="panel" aria-labelledby="s3">
               <div className="spread">
-                <h2 id="s3">3 · Watch the agent pay</h2>
+                <h2 id="s3">3 · The agent pays</h2>
                 {session?.active ? (
                   <span className="status-pill ok"><span className="dot" /> can pay</span>
                 ) : (
@@ -339,24 +397,35 @@ export default function AppPage() {
                 )}
               </div>
               <p>
-                This simulates the agent&apos;s decision loop. The real script is{" "}
-                <code>agent/pay.ts</code> — same contract call, signed by the
-                agent&apos;s own key.
+                Only the session&apos;s agent can call <code>pay()</code>, and it
+                signs with its own key. Run the agent script and the payment
+                appears below within a few seconds.
               </p>
-              <div className="agent-chat">
-                {msgs.map((m, i) => (
-                  <div key={i} className={`agent-msg ${m.from === "user" ? "user" : ""}`}>
-                    {m.from === "agent" && <span className="agent-face" aria-hidden="true">⌾</span>}
-                    <div className="bubble">{m.text}</div>
-                  </div>
-                ))}
-              </div>
-              <div className="row">
-                <div className="field" style={{ marginBottom: 0, flexGrow: 1, minWidth: "12rem" }}>
+              {session?.active && agentCmd && (
+                <pre className="cmd"><code>{agentCmd}</code></pre>
+              )}
+              {session?.active && !isAgent && (
+                <p className="small muted">
+                  Prefer the browser? Switch your wallet to the agent account
+                  ({short(session.agent)}) and send the same call with the button.
+                </p>
+              )}
+              {msgs.length > 0 && (
+                <div className="agent-chat">
+                  {msgs.map((m, i) => (
+                    <div key={i} className={`agent-msg ${m.from === "user" ? "user" : ""}`}>
+                      {m.from === "agent" && <span className="agent-face" aria-hidden="true">⌾</span>}
+                      <div className="bubble">{m.text}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="row mt">
+                <div className="field" style={{ marginBottom: 0, flexGrow: 1, minWidth: "10rem" }}>
                   <input type="text" inputMode="decimal" value={payUsd} onChange={(e) => setPayUsd(e.target.value)} aria-label="Amount for the agent to pay" />
                 </div>
-                <button className="btn btn-primary" onClick={simulateAgentPay} disabled={busy || !session?.active}>
-                  Ask agent to pay
+                <button className="btn btn-primary" onClick={agentPay} disabled={busy || !session?.active || !isAgent}>
+                  Pay as agent
                 </button>
               </div>
             </section>
@@ -365,18 +434,18 @@ export default function AppPage() {
             <section className="panel" aria-labelledby="s4">
               <div className="spread">
                 <h2 id="s4">4 · The kill switch</h2>
-                {session && !session.revoked && session.active && (
+                {session && session.active && isOwner && (
                   <button className="btn btn-danger" onClick={revoke} disabled={busy}>
                     Revoke session now
                   </button>
                 )}
-                {session && (session.revoked || !session.active) && (
+                {session && !session.active && (
                   <span className="status-pill bad"><span className="dot" /> frozen</span>
                 )}
               </div>
               <p className="small muted">
-                Revocation is one transaction and takes effect instantly — the
-                agent&apos;s very next payment attempt reverts.
+                One transaction, effective as soon as it&apos;s mined. The
+                agent&apos;s next payment attempt reverts.
               </p>
             </section>
 
@@ -384,7 +453,7 @@ export default function AppPage() {
             <section className="panel" aria-labelledby="s5">
               <h2 id="s5">Receipts &amp; activity</h2>
               {receipts.length === 0 ? (
-                <p className="small muted">Nothing yet — your receipts will appear here.</p>
+                <p className="small muted">Nothing yet. Receipts appear here as transactions confirm.</p>
               ) : (
                 receipts.map((r) => (
                   <div key={r.id} className="receipt">
@@ -434,9 +503,9 @@ function ConnectPrompt({ onConnect }: { onConnect: () => void }) {
     <section className="panel center">
       <h2>Connect your wallet to begin</h2>
       <p>
-        You&apos;ll need a browser wallet and a little tQDAY for gas (the{" "}
-        <a href="https://faucet.qday.info/en" target="_blank" rel="noreferrer">faucet</a>{" "}
-        has you covered). tUSD8 comes from the fund demo setup.
+        You&apos;ll need a browser wallet and a little tQDAY for gas from the{" "}
+        <a href="https://faucet.qday.info/en" target="_blank" rel="noreferrer">faucet</a>,
+        which also gives out tUSD8.
       </p>
       <button className="btn btn-accent" onClick={onConnect}>Connect wallet</button>
     </section>

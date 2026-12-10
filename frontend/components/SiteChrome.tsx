@@ -1,20 +1,30 @@
 import Link from "next/link";
 
 /** Shared chrome: header + footer used by every page. */
-export function SiteHeader({ walletLabel }: { walletLabel?: React.ReactNode }) {
+export function SiteHeader({
+  walletLabel,
+  current,
+}: {
+  walletLabel?: React.ReactNode;
+  current?: "dashboard";
+}) {
   return (
     <header className="site-header">
       <div className="wrap inner">
-        <a className="brand" href="/">
-          <span className="logo-mark" aria-hidden="true">❋</span>
-          <span className="logo-text">aviv</span>
-        </a>
-        <div className="row">
-          {walletLabel}
-          <Link className="btn btn-ghost" href="/app">
+        <nav className="nav-left" aria-label="Primary">
+          <a className="brand" href="/">
+            <span className="logo-mark" aria-hidden="true">❋</span>
+            <span className="logo-text">aviv</span>
+          </a>
+          <Link
+            className="nav-link"
+            href="/app"
+            aria-current={current === "dashboard" ? "page" : undefined}
+          >
             Dashboard
           </Link>
-        </div>
+        </nav>
+        {walletLabel && <div className="header-wallet">{walletLabel}</div>}
       </div>
     </header>
   );
@@ -25,7 +35,7 @@ export function SiteFooter() {
     <footer className="site-footer">
       <div className="wrap cols">
         <div>
-          <span className="mono">aviv</span> · Aevum Builder Challenge #1 demo
+          <span className="mono">aviv</span> · Aevum Builder Challenge #1
         </div>
         <div className="row">
           <a href="https://explorer-test.qday.info" target="_blank" rel="noreferrer">
