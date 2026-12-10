@@ -1,0 +1,18 @@
+# solidity / foundry
+foundry/out/
+foundry/cache/
+foundry/broadcast/
+foundry/.env
+.foundry/
+.svm/
+
+# node
+node_modules/
+.next/
+out/
+frontend/.env.local
+frontend/.env*.local
+
+# misc
+.DS_Store
+*.log
