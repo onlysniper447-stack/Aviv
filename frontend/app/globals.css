@@ -554,3 +554,19 @@ input:focus, select:focus { border-color: var(--dawn-deep); outline: none; }
   body { font-size: 16px; }
   .wrap { width: calc(100% - 2rem); }
 }
+
+/* Keep the header on one row on phones */
+.site-header .row {
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+}
+
+.site-header .btn-ghost {
+  padding: 0.45rem 0.95rem;
+  font-size: 0.9rem;
+}
+
+@media (max-width: 640px) {
+  .site-header .inner { padding: 0.7rem 0; }
+  .site-header .logo-text { font-size: 1.1rem; }
+}
